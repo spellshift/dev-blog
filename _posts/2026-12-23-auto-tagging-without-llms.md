@@ -56,29 +56,18 @@ Rather than flattening everything into a single unweighted one-hot array, Realm 
 
 This approach tries to balance finding meaningfully unique features while avoiding noisey data from dominating the clustering space.
 
-## KMeans Clustering
-
-Once hosts are vectorized, Realm runs a pure-Go **KMeans** implementation using **Euclidean distance**—chosen over cosine/L2-normalized full-vector variants and HDBSCAN because it consistently performed better on our benchmark data.
-
-Mechanically, clustering works as follows:
-
-- **Greedy k-means++ initialization:** Rather than random centroids or single-draw k-means++, each centroid step samples `2 + int(ln(k))` candidate points weighted by squared distance (`D²`) and keeps whichever candidate lowers total potential the most (matching scikit-learn's `init="k-means++"`).
-- **Multiple restarts & Lloyd's algorithm:** For a given `k`, KMeans runs `10` random restarts (`NInit = 10`) of up to `100` Lloyd iterations (`MaxIter = 100`), stopping early on convergence, re-seeding any empty cluster to a random host to avoid `NaN`s, and keeping the lowest-inertia result. Runs are seeded with `time.Now().UnixNano()` so operators can re-run if a clustering lands in a poor local optimum.
-- **Pinned `k` vs. auto-`k`:** Users can specify `k` directly (`0 < k < hostCount`) when they know roughly how many roles exist in an environment. Otherwise, `ChooseKAuto` grid-searches **`k = 4` to `40` in steps of `2`** (`KMin = 4`, `KMax = 40`, `KStep = 2`, clamped below the host count) and picks the `k` with the highest mean **Silhouette Score** (scoring singleton clusters as `0`). Note that because `KStep = 2`, auto-selection only evaluates even values of `k` and requires at least `4` hosts with `"Process list"` data.
-
-Each resulting cluster is saved as a `KindService` tag with a generated placeholder name (`namegen.NewSimple()`), ready for an operator to review and rename once instead of tagging hundreds of hosts individually. (In the Tavern UI, this pairs with `groupHostsBySubnet` for deterministic subnet-based `KindGroup` tags.)
-
 ## Evaluation
 
-To evaluate our solution we took hand-labeled data from past red vs. blue events (`ists`, `rmccdc`, and `seccdc`) and checked the efficacy of our clustering against known-good labels. Because unsupervised clusters don't carry semantic names, accuracy is measured via `ClusteringAccuracy`—using the Hungarian algorithm to find the optimal 1-to-1 assignment between predicted clusters and ground-truth labels on the confusion matrix (i.e., if an operator picks the single best name for each cluster, what fraction of hosts are grouped correctly).
+To evaluate our solution we took hand-labeled data from past red vs. blue events (`ists`, `rmccdc`, and `seccdc`) and checked the efficacy of our clustering against known-good labels.
 
 ![Auto tagging efficacy](/assets/img/autotagefficacy.png)
 
-With an oracle `k`, KMeans hits **99.6%–100%** grouping accuracy across all three datasets; fully unsupervised auto-`k` achieves **92.7%–98.3%**, where the small gap largely comes from the even-step grid over-splitting slightly (e.g., auto-picking `18` vs. `15` true groups on `ists`, or `24` vs. `23` on `seccdc`). To ensure our golang implementation was efficient, we benchmarked each run against a similar implementation in Python using the [scikit-learn](https://scikit-learn.org/) library.
+With an oracle `k`, KMeans hits **99.6%–100%** grouping accuracy across all three datasets; fully unsupervised auto-`k` achieves **92.7%–98.3%**, where the small gap largely comes from the incorrect auto-k (e.g., auto-picking `18` vs. `15` true groups on `ists`, or `24` vs. `23` on `seccdc`). To ensure our golang implementation was efficient, we benchmarked each run against a similar implementation in Python using the [scikit-learn](https://scikit-learn.org/) library.
 
 ## Best Practices
 
-- **Collect `"Process list"` data early:** Auto-clustering pulls each host's earliest-created `"Process list"` task and requires at least `4` hosts with process-list data for auto-`k` (or `k + 1` hosts when `k` is specified). Running `"Process list"` across hosts shortly after initial callback gives the cleanest role signal.
-- **Specify `k` when you know your target count:** Passing an explicit `k` is the single biggest accuracy lever (closing the gap toward `oracle-k`) and lets you choose odd counts or fewer than `4` groups outside the `4..40` even-step grid search.
-- **Pair service clustering with subnet grouping and review tags:** Use subnet auto-tagging (`groupHostsBySubnet`) for network boundaries and process clustering (`runHostAutogroup`) for host roles. Since each clustering run creates fresh `KindService` tags with generated names and leaves existing tags intact, review and rename the resulting clusters—or remove them and re-run if you want a new random restart.
+- **Collect "Process list" data early and for everything:** Set a new host scheduled task to automatically pull process data from hosts.
+- **Wait for a large sample set**: Today we don't have a robust mechanism to add things to existing groupings so wait till all the data is collected and most hosts then tag them.
+- **Specify k when you know your target count:** Passing an explicit `k` is the single biggest accuracy lever (closing the gap toward `oracle-k`) and lets you choose odd counts or fewer than `4` groups outside the `4..40` even-step grid search.
+- **Pair service clustering with subnet grouping and review tags:** Use subnet auto-tagging for network boundaries and process clustering for host roles. Since each clustering run creates fresh `KindService` tags with generated names and leaves existing tags intact, review and rename the resulting clusters—or remove them and re-run if you want a new random restart.
 
