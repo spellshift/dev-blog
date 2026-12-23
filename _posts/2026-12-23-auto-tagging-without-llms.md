@@ -25,23 +25,36 @@ To solve this problem we turned to "AI". We could have an LLM review every host,
 
 ## Feature Engineering
 
-In Realm, auto-tagging (`runHostAutogroup` in Tavern) groups hosts into service role tags using data from each host's **earliest-created** `"Process list"` task (`CreatedAt`), which keeps the snapshot close to initial state and reduces post-exploitation drift.
+In Realm, auto-tagging sorts hosts into "services" using each host's **earliest-created** `"Process list"` task, this keeps the snapshot close to initial state and reduces post-exploitation drift.
 
-From each host snapshot, we extract five feature blocks (with external IP features disabled by default):
+From each host snapshot, we extract five feature blocks:
 
-1. **Process paths (`procpath`):** Each running process is reduced to an atomic token—its full lowercased executable path (falling back to the bare process name only when the path is empty), deliberately omitting command-line arguments, environment variables, working directory, and raw process count. Before counting, we strip common OS baseline noise using an embedded per-platform list of processes seen on `>=90%` of hosts in historical engagements (`baseline_processes.json`), plus a pattern filter for pathless Linux kernel threads (`kworker`, `ksoftirqd`, `irq`, etc.).
-2. **Beacon principal (`principal`):** The identity the beacon authenticated as (`Beacon.Principal`).
-3. **Hostname (`hostname`):** Alphanumeric tokens (`[a-zA-Z0-9]+`) extracted from the hostname, after dropping generic placeholders like `localhost`, `ubuntu`, or `windows`.
-4. **Primary IP octets (`ipoctet`):** Only the **3rd and 4th octets** of the host's `PrimaryIP` as categorical tokens (`oct3_*`, `oct4_*`), ignoring loopback/unset addresses (`127.0.0.1`, `0.0.0.0`) and deliberately excluding the raw full IP. Infrastructure teams often encode role or subnet conventions into these octets (e.g., DNS on `.53`), so even without knowing the naming scheme ahead of time we can capture structural similarity.
-5. **Platform (`platform`):** The host's OS platform (`Host.Platform`).
+1. **Running processes:** Each running processes full path.
+    - Full path is used since /bin/my-app and ~/dev/bin/my-app indicate a strong difference between a production workload and a dev workstation.
+    - Before counting, we strip common OS baseline noise using an embedded per-platform list of processes seen on `>=90%` of hosts in historical engagements, plus a pattern filter for pathless Linux kernel threads (`kworker`, `ksoftirqd`, `irq`, etc.).
+2. **Beacon principal:** The identity the beacon authenticated as.
+3. **Hostname:** Alphanumeric tokens (`[a-zA-Z0-9]+`) extracted from the hostname.
+    - Drops generic placeholders like `localhost`, `ubuntu`, or `windows`.
+4. **Primary IP octets:** Only the **3rd and 4th octets** of the host's primary IP.
+    - Ignores loopback/unset addresses (`127.0.0.1`, `0.0.0.0`)
+    - Deliberately excluding the raw full IP. This is designed to pull signal on services using specific IPs like `.53` for DNS servers.
+5. **Platform:** The host's OS
+    - strong signal since generally windows and linux won't be running the same service.
+
+Optionally external IP can be added in the event that services egress route is an important distinguisher but note in some environments it may change if NAT ips rotate.
 
 Rather than flattening everything into a single unweighted one-hot array, Realm vectorizes each block independently and concatenates them:
 
-- `procpath`, `principal`, and `hostname` use a **TF-IDF vectorizer** (`MinDF: 2`, vocabulary capped at `400`, `100`, and `100` features respectively, smooth IDF `ln((1+n)/(1+df)) + 1`) with **per-block L2 normalization**.
-- `ipoctet` uses an unweighted **binary presence (`0`/`1`) vectorizer** (`MinDF: 2`).
-- `platform` uses a **one-hot vectorizer**.
+- Running processes, Beacon principal, and Hostname use a Term Frequency × Inverse Document Frequency vectorizer.
+    - Term Frequency measures how many instances of a process are running on a host.
+    - Inverse Document Frequency measure how unique a process is across all hosts.
+    - Combined these help show which processes are meaningfully unique to our current host.
+    - We cap the processes analyzed this way to the top 400 to prevent hosts with lots of processing drawing more weight.
+- Primary IP octects uses an unweighted binary presence.
+    - This gives all hosts with the same 3rd or 4th octet the same weight
+- Platform uses a one-hot vectorizer.
 
-Per-block L2 normalization is important mechanically: it keeps a host with 100 processes from dominating Euclidean distances over IP octets, hostname tokens, principal, and platform.
+This approach tries to balance finding meaningfully unique features while avoiding noisey data from dominating the clustering space.
 
 ## KMeans Clustering
 
