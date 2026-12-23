@@ -18,8 +18,8 @@ How do you review output for that many beacons? I'm terminally online, but even 
 
 The approach I've found that works best is logical groupings of similar systems. This lets you task one beacon per grouping, all beacons within the same grouping, or review output by grouping.
 
-You might be asking how you even build those groupings at scale.
-Rarely will you have 1,000 unique systems. There may be workstations, servers in the same cluster, and pods running the same container. We could manually create these groupings, but at this scale it's hard to keep up.
+You might be asking how you build those groupings at scale?
+Rarely will you have 1,000 unique systems. There may be workstations, servers in the same cluster, and pods running the same container. We could manually create these groupings, but it's hard to keep up.
 
 To solve this problem we turned to "AI". We could have an LLM review every host, beacon, and task, but that would be slow and expensive and would require re-benchmarking efficacy on every model update. LLMs are neat, but they don't solve every problem. Instead, we turned to more traditional ML solutions like [eyeballer](https://github.com/BishopFox/eyeballer) from BishopFox or my [buckets](https://github.com/hulto/buckets) project, where groupings are created from a structured feature set—whether that's a CNN analyzing an image or vectorizing discrete host attributes.
 
