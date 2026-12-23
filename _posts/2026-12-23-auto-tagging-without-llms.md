@@ -61,7 +61,7 @@ To evaluate our solution we took hand-labeled data from past red vs. blue events
 
 ![Auto tagging efficacy](/assets/img/autotagefficacy.png)
 
-With an oracle `k`, KMeans hits **99.6%–100%** grouping accuracy across all three datasets; fully unsupervised auto-`k` achieves **92.7%–98.3%**, where the small gap largely comes from the even-step grid over-splitting slightly (e.g., auto-picking `18` vs. `15` true groups on `ists`, or `24` vs. `23` on `seccdc`).
+With an oracle `k`, KMeans hits **99.6%–100%** grouping accuracy across all three datasets; fully unsupervised auto-`k` achieves **92.7%–98.3%**, where the small gap largely comes from the even-step grid over-splitting slightly (e.g., auto-picking `18` vs. `15` true groups on `ists`, or `24` vs. `23` on `seccdc`). To ensure our golang implementation was efficient, we benchmarked each run against a similar implementation in Python using the [scikit-learn](https://scikit-learn.org/) library.
 
 ## Best Practices
 
